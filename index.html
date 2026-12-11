@@ -27,6 +27,8 @@
 </style>
 </head>
 <body>
+<audio id="raceMusic" src="race-music.mp3" loop></audio>
+<button id="muteBtn" onclick="const m=document.getElementById('raceMusic'); m.muted=!m.muted; this.textContent=m.muted?'UNMUTE':'MUTE';" style="position:fixed; top:94px; right:14px; z-index:9999; padding:8px 14px; background:rgba(15,23,42,0.88); color:#facc15; border:1px solid #38bdf8; border-radius:8px; font-weight:800; font-size:12px; cursor:pointer;">MUTE</button>
 <div id="hudTopLeft">
   <b class="title">METRO GT 3D OPEN WORLD</b>
   W/Up: Drive | S/Down: Reverse | A/D: Steer | Space: Drift | Shift: Turbo | R: Reset | M: New Mission
@@ -48,6 +50,64 @@
 <div id="banner"></div>
 
 <script>
+let musicStarted = false;
+function startRaceMusic() {
+  if (musicStarted) return;
+  const music = document.getElementById('raceMusic');
+  if (music) {
+    music.volume = 0.5;
+    music.play().then(() => { musicStarted = true; }).catch(() => {});
+  }
+}
+window.addEventListener('keydown', startRaceMusic);
+window.addEventListener('click', startRaceMusic);
+
+let audioCtx = null, engineOsc = null, engineGain = null, screechGain = null;
+
+function initCarSounds() {
+  if (audioCtx) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return;
+  }
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  engineOsc = audioCtx.createOscillator();
+  engineGain = audioCtx.createGain();
+  const engineFilter = audioCtx.createBiquadFilter();
+  engineOsc.type = 'sawtooth';
+  engineOsc.frequency.value = 55;
+  engineFilter.type = 'lowpass';
+  engineFilter.frequency.value = 260;
+  engineGain.gain.value = 0.06;
+  engineOsc.connect(engineFilter);
+  engineFilter.connect(engineGain);
+  engineGain.connect(audioCtx.destination);
+  engineOsc.start();
+
+  const bufferSize = audioCtx.sampleRate * 2;
+  const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = noiseBuffer;
+  noise.loop = true;
+
+  const screechFilter = audioCtx.createBiquadFilter();
+  screechFilter.type = 'bandpass';
+  screechFilter.frequency.value = 1400;
+  screechFilter.Q.value = 8;
+
+  screechGain = audioCtx.createGain();
+  screechGain.gain.value = 0;
+  noise.connect(screechFilter);
+  screechFilter.connect(screechGain);
+  screechGain.connect(audioCtx.destination);
+  noise.start();
+}
+window.addEventListener('keydown', initCarSounds);
+window.addEventListener('click', initCarSounds);
+
 const s = document.createElement('script');
 s.src = 'https://unpkg' + '.com/three@0.128.0/build/three.min.js';
 s.onload = initMetroGT;
@@ -109,7 +169,8 @@ function initMetroGT() {
       buildings.push({ x: gx, z: gz, hw: 54, hd: 54 });
     }
   }
-function makeCar(col, isPlayer) {
+
+  function makeCar(col, isPlayer) {
     const g = new THREE.Group();
     const bm = new THREE.MeshStandardMaterial({ color: col, metalness: 0.4, roughness: 0.35 });
     const gm = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 });
@@ -129,8 +190,7 @@ function makeCar(col, isPlayer) {
   const player = makeCar(0xdc2626, true); scene.add(player);
   const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.85, 2.1, 10), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
   arrow.rotation.x = Math.PI / 2; arrow.position.set(0, 4.1, 0); player.add(arrow);
-
-  const traffic = [], tCols = [0x3b82f6, 0x10b981, 0xf59e0b, 0xa855f7, 0xf8fafc];
+ const traffic = [], tCols = [0x3b82f6, 0x10b981, 0xf59e0b, 0xa855f7, 0xf8fafc];
   for (let i = 0; i < 14; i++) {
     const c = makeCar(tCols[i % tCols.length], false), onX = i % 2 === 0, rd = roads[i % roads.length], dir = i % 4 < 2 ? 1 : -1;
     const sc = ((i * 190) % 1100) - 550;
@@ -153,7 +213,8 @@ function makeCar(col, isPlayer) {
     else { pg.position.set(rd + side, 0, sc); pg.rotation.y = dir > 0 ? 0 : Math.PI; }
     scene.add(pg); peds.push({ mesh: pg, l1, l2, onX, dir, phase: i, speed: 6 + (i % 3) * 2 });
   }
-const beacon = new THREE.Group();
+
+  const beacon = new THREE.Group();
   const ring = new THREE.Mesh(new THREE.TorusGeometry(10, 0.6, 12, 32), new THREE.MeshBasicMaterial({ color: 0xfacc15 })); ring.rotation.x = Math.PI / 2; ring.position.y = 0.5;
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(8, 8, 130, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.22, side: THREE.DoubleSide })); beam.position.y = 65;
   beacon.add(ring, beam); scene.add(beacon);
@@ -242,35 +303,57 @@ const beacon = new THREE.Group();
       else { p.mesh.position.z += ps; if (Math.abs(p.mesh.position.z) > LIMIT - 20) p.mesh.position.z = -Math.sign(p.mesh.position.z) * (LIMIT - 20); }
       if (player.position.distanceTo(p.mesh.position) < 4.5) {
         p.mesh.position.x += Math.sin(player.rotation.y) * 14; p.mesh.position.z += Math.cos(player.rotation.y) * 14;
-        showBanner('WATCH THE SIDEWALK!', '#ef4444');
       }
     });
 
-    const kmh = Math.round(Math.abs(speed) * 85);
+    const curKmh = Math.round(Math.abs(speed) * 100);
+    stats.kmh = curKmh;
+    kmhEl.textContent = curKmh;
+    boostBar.style.width = boost + '%';
+
+    if (audioCtx && engineOsc && screechGain) {
+      const isMuted = document.getElementById('raceMusic').muted;
+      const targetFreq = 50 + (curKmh * 0.75) + (turbo ? 35 : 0);
+      engineOsc.frequency.setTargetAtTime(targetFreq, audioCtx.currentTime, 0.08);
+      engineGain.gain.setTargetAtTime(isMuted ? 0 : (0.04 + Math.abs(speed) * 0.04), audioCtx.currentTime, 0.08);
+      screechGain.gain.setTargetAtTime((drift && !isMuted) ? 0.12 : 0, audioCtx.currentTime, 0.05);
+    }
+
+    const curTask = tasks[tIdx % tasks.length];
+    taskText.textContent = curTask.text;
+    if (curTask.check(stats)) {
+      addCash(curTask.reward);
+      showBanner('TASK COMPLETE +$' + curTask.reward, '#4ade80');
+      tIdx++; stats = { kmh: 0, drift: 0, dist: 0 };
+    }
+
     mission.time -= dt;
     const wp = mission.wps[mission.step];
-    arrow.rotation.y = Math.atan2(wp.x - player.position.x, wp.z - player.position.z) - player.rotation.y;
-    ring.rotation.z += 2.2 * dt;
-
-    if (Math.hypot(player.position.x - wp.x, player.position.z - wp.z) < 14) {
-      if (mission.minKmh && kmh < mission.minKmh) showBanner('NEED ' + mission.minKmh + '+ KM/H!', '#ef4444');
-      else {
-        mission.step++;
-        if (mission.step >= mission.wps.length) { addCash(mission.reward); showBanner('MISSION COMPLETE! +$' + mission.reward, '#4ade80'); mIdx++; startMission(mIdx); }
-        else { showBanner('CHECKPOINT! +5s', '#38bdf8'); mission.time += 5; beacon.position.set(mission.wps[mission.step].x, 0, mission.wps[mission.step].z); }
-      }
-    } else if (mission.time <= 0) { showBanner('TIME UP!', '#ef4444'); mIdx++; startMission(mIdx); }
-
     mTitle.textContent = mission.title + ' (' + (mission.step + 1) + '/' + mission.wps.length + ')';
     mDesc.textContent = mission.desc;
-    mTimer.textContent = 'TIME: ' + Math.ceil(mission.time) + 's | REWARD: $' + mission.reward;
+    mTimer.textContent = 'TIME: ' + Math.max(0, Math.ceil(mission.time)) + 's | REWARD: $' + mission.reward;
+    arrow.rotation.z = Math.atan2(wp.x - player.position.x, wp.z - player.position.z) - player.rotation.y;
 
-    stats.kmh = kmh;
-    if (tasks[tIdx].check(stats)) { addCash(tasks[tIdx].reward); showBanner('TASK COMPLETE! +$' + tasks[tIdx].reward, '#4ade80'); tIdx = (tIdx + 1) % tasks.length; stats = { kmh: 0, drift: 0, dist: 0 }; taskText.textContent = tasks[tIdx].text; }
+    if (Math.hypot(player.position.x - wp.x, player.position.z - wp.z) < 15) {
+      if (!mission.minKmh || curKmh >= mission.minKmh) {
+        mission.step++;
+        if (mission.step >= mission.wps.length) {
+          addCash(mission.reward);
+          showBanner('MISSION PASSED! +$' + mission.reward, '#4ade80');
+          mIdx++; startMission(mIdx);
+        } else {
+          beacon.position.set(mission.wps[mission.step].x, 0, mission.wps[mission.step].z);
+          showBanner('CHECKPOINT!', '#38bdf8');
+        }
+      } else {
+        showBanner('TOO SLOW! NEED ' + mission.minKmh + '+ KM/H', '#ef4444');
+      }
+    } else if (mission.time <= 0) {
+      showBanner('TIME UP! MISSION FAILED', '#ef4444');
+      mIdx++; startMission(mIdx);
+    }
 
-    kmhEl.textContent = kmh; boostBar.style.width = boost + '%';
-    const camDist = turbo ? 18.5 : 16;
-    camera.position.lerp(new THREE.Vector3(player.position.x - Math.sin(player.rotation.y) * camDist, player.position.y + 6.8, player.position.z - Math.cos(player.rotation.y) * camDist), Math.min(1, 7 * dt));
+    camera.position.lerp(new THREE.Vector3(player.position.x - Math.sin(player.rotation.y) * 18, player.position.y + 8.5, player.position.z - Math.cos(player.rotation.y) * 18), Math.min(1, 8 * dt));
     camera.lookAt(player.position.x + Math.sin(player.rotation.y) * 10, player.position.y + 2.2, player.position.z + Math.cos(player.rotation.y) * 10);
 
     const mc = document.getElementById('minimap').getContext('2d');
